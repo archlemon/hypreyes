@@ -1,0 +1,180 @@
+# hypreyes
+
+Ephemeral Hyprland monitor profile manager. Switch between monitor configurations without touching your config file. Changes are applied at runtime via `hl.monitor` and revert on next Hyprland reload.
+
+## Features
+
+- Save and switch named monitor profiles
+- Quick layouts (side-by-side, stacked, mirrored, primary-only, grid) generated from live monitor state
+- Confirm/revert prompt after every apply — press No or Esc to undo
+- Full TUI and CLI — all actions available both ways
+- Config stored in `~/.config/hypreyes/profiles.yaml`
+- Default profile seeded from live state on first run; cannot be deleted
+
+## Requirements
+
+- Hyprland 0.55+ (uses `hyprctl eval` with `hl.monitor` Lua API)
+- Go 1.21+
+
+## Install
+
+**Direct install with Go** (no clone needed):
+
+```sh
+go install github.com/archlemon/hypreyes@latest
+```
+
+Installs to `$GOPATH/bin` (usually `~/.local/go/bin` or `~/go/bin`).
+
+**From source:**
+
+```sh
+git clone https://github.com/archlemon/hypreyes.git
+cd hypreyes
+make install          # installs to ~/.local/bin
+make install PREFIX=/usr/local
+```
+
+Or build and run without installing:
+
+```sh
+git clone https://github.com/archlemon/hypreyes.git
+cd hypreyes
+make build
+./hypreyes
+```
+
+## TUI
+
+Launch with no arguments:
+
+```sh
+hypreyes
+```
+
+### Profile list
+
+| Key | Action |
+|-----|--------|
+| `↑↓` / `jk` | Navigate |
+| `Enter` | Apply selected profile |
+| `n` | New profile (from live state, opens editor) |
+| `s` | Snapshot live state → open in editor |
+| `S` | Quick save — prompt for name, save immediately |
+| `e` | Edit selected profile |
+| `d` | Delete selected profile |
+| `l` | Open quick layouts |
+| `q` | Quit |
+
+### Quick layouts
+
+| Key | Action |
+|-----|--------|
+| `↑↓` / `jk` | Navigate |
+| `Enter` | Apply selected layout |
+| `Esc` | Back |
+
+Layouts are generated from the current live monitor state. For two monitors: Side-by-Side (both directions), Stacked (both directions), Primary (each monitor), Mirror (both directions). For three or more: Row, Column, Grid, and one Primary layout per monitor.
+
+### Confirm screen
+
+Shown after every apply. Default selection is **No (revert)**.
+
+| Key | Action |
+|-----|--------|
+| `←→` / `hl` | Toggle Yes/No |
+| `Enter` | Confirm selection |
+| `y` | Accept (keep new layout) |
+| `n` / `Esc` | Revert to previous state |
+
+### Edit profile
+
+Navigate with `Tab` / `↑↓`. Press `Enter` on a monitor to edit its settings. `Ctrl+S` saves.
+
+In monitor edit, `↑↓` on Resolution scrolls through available modes reported by Hyprland. All other fields accept direct text input.
+
+## CLI
+
+```sh
+# List connected monitors
+hypreyes monitors
+
+# Profile management
+hypreyes profile list
+hypreyes profile apply "Work"
+hypreyes profile save "Work"       # snapshot live state; overwrites if name exists
+hypreyes profile delete "Gaming"
+
+# Quick layouts
+hypreyes layout list
+hypreyes layout apply "Side-by-Side →"
+hypreyes layout apply "Mirror: DP-4 → HDMI-A-1"
+```
+
+Multi-word names work without quoting in most shells but quotes are recommended.
+
+## Config file
+
+Profiles are saved as YAML. Location search order:
+
+1. `~/.config/hypreyes/profiles.yaml`
+2. `~/hypreyes-profiles.yaml`
+3. `./hypreyes-profiles.yaml`
+
+Example:
+
+```yaml
+profiles:
+  - name: Default
+    monitors:
+      - name: DP-4
+        resolution: 3840x2560
+        refresh_rate: 119.99
+        x: 0
+        y: 0
+        scale: 1.6
+        transform: 0
+      - name: HDMI-A-1
+        resolution: 2560x1440
+        refresh_rate: 144.0
+        x: 2400
+        y: 0
+        scale: 1.6
+        transform: 0
+  - name: Laptop only
+    monitors:
+      - name: DP-4
+        resolution: 3840x2560
+        refresh_rate: 119.99
+        x: 0
+        y: 0
+        scale: 1.6
+      - name: HDMI-A-1
+        disabled: true
+  - name: Mirror
+    monitors:
+      - name: DP-4
+        resolution: 3840x2560
+        refresh_rate: 119.99
+        x: 0
+        y: 0
+        scale: 1.6
+      - name: HDMI-A-1
+        mirror: DP-4
+```
+
+## Makefile
+
+```sh
+make          # build
+make test     # run tests
+make install  # install to ~/.local/bin
+make lint     # vet + staticcheck
+make clean
+```
+
+## How it works
+
+Applies changes via `hyprctl eval 'hl.monitor({...})'` — Hyprland's Lua runtime API. This bypasses the config parser so your `hyprland.conf` or `.lua` config is never modified. Changes persist until Hyprland reloads its config or hypreyes reverts them.
+
+Mirroring requires a two-step apply: clear the mirror first (`mirror=""`), then set the new mode and position. hypreyes handles this automatically.
