@@ -962,3 +962,96 @@ func TestSavePrompt_Persisted(t *testing.T) {
 		t.Errorf("monitor count: got %d", len(loaded.Profiles[0].Monitors))
 	}
 }
+
+// ── detectOverlaps / monitorLogicalSize ───────────────────────────────────────
+
+func TestMonitorLogicalSize_Normal(t *testing.T) {
+	mc := MonitorConfig{Resolution: "2560x1440", Scale: 1.0}
+	w, h := monitorLogicalSize(mc)
+	if w != 2560 || h != 1440 {
+		t.Errorf("got %dx%d want 2560x1440", w, h)
+	}
+}
+
+func TestMonitorLogicalSize_HiDPI(t *testing.T) {
+	mc := MonitorConfig{Resolution: "3840x2560", Scale: 1.6}
+	w, h := monitorLogicalSize(mc)
+	if w != 2400 || h != 1600 {
+		t.Errorf("got %dx%d want 2400x1600", w, h)
+	}
+}
+
+func TestMonitorLogicalSize_ZeroScale(t *testing.T) {
+	mc := MonitorConfig{Resolution: "1920x1080", Scale: 0}
+	w, h := monitorLogicalSize(mc)
+	if w != 1920 || h != 1080 {
+		t.Errorf("got %dx%d want 1920x1080 (zero scale defaults to 1)", w, h)
+	}
+}
+
+func TestDetectOverlaps_NoOverlap(t *testing.T) {
+	p := Profile{Monitors: []MonitorConfig{
+		{Name: "DP-1", Resolution: "2560x1440", Scale: 1.0, X: 0, Y: 0},
+		{Name: "HDMI-1", Resolution: "1920x1080", Scale: 1.0, X: 2560, Y: 0},
+	}}
+	if warns := detectOverlaps(p); len(warns) != 0 {
+		t.Errorf("expected no warnings, got: %v", warns)
+	}
+}
+
+func TestDetectOverlaps_OverlapAtOrigin(t *testing.T) {
+	p := Profile{Monitors: []MonitorConfig{
+		{Name: "DP-1", Resolution: "2560x1440", Scale: 1.0, X: 0, Y: 0},
+		{Name: "HDMI-1", Resolution: "1920x1080", Scale: 1.0, X: 0, Y: 0},
+	}}
+	warns := detectOverlaps(p)
+	if len(warns) == 0 {
+		t.Error("expected overlap warning for monitors at same position")
+	}
+}
+
+func TestDetectOverlaps_HiDPINoOverlap(t *testing.T) {
+	// DP-4 at 3840x2560 scale=1.6 → logical 2400x1600, pos 0,0 → occupies 0..2400
+	// HDMI-A-1 at 2560x1440 scale=1.6 → logical 1600x900, pos 2400,0 → starts at 2400
+	p := Profile{Monitors: []MonitorConfig{
+		{Name: "DP-4", Resolution: "3840x2560", Scale: 1.6, X: 0, Y: 0},
+		{Name: "HDMI-A-1", Resolution: "2560x1440", Scale: 1.6, X: 2400, Y: 0},
+	}}
+	if warns := detectOverlaps(p); len(warns) != 0 {
+		t.Errorf("expected no warnings for HiDPI side-by-side, got: %v", warns)
+	}
+}
+
+func TestDetectOverlaps_HiDPIOverlap(t *testing.T) {
+	// Wrong position: HDMI placed at physical pixel offset 3840 instead of logical 2400
+	// DP-4 logical width = 2400, so HDMI at 3840 overlaps (3840 < 2400? no — actually no overlap)
+	// Use a clearly overlapping case: HDMI at x=100 while DP-4 occupies 0..2400
+	p := Profile{Monitors: []MonitorConfig{
+		{Name: "DP-4", Resolution: "3840x2560", Scale: 1.6, X: 0, Y: 0},
+		{Name: "HDMI-A-1", Resolution: "2560x1440", Scale: 1.6, X: 100, Y: 0},
+	}}
+	warns := detectOverlaps(p)
+	if len(warns) == 0 {
+		t.Error("expected overlap warning when HDMI placed inside DP-4 logical bounds")
+	}
+}
+
+func TestDetectOverlaps_DisabledIgnored(t *testing.T) {
+	p := Profile{Monitors: []MonitorConfig{
+		{Name: "DP-1", Resolution: "2560x1440", Scale: 1.0, X: 0, Y: 0},
+		{Name: "HDMI-1", Resolution: "1920x1080", Scale: 1.0, X: 0, Y: 0, Disabled: true},
+	}}
+	if warns := detectOverlaps(p); len(warns) != 0 {
+		t.Errorf("disabled monitor should not trigger overlap: %v", warns)
+	}
+}
+
+func TestDetectOverlaps_MirrorIgnored(t *testing.T) {
+	p := Profile{Monitors: []MonitorConfig{
+		{Name: "DP-1", Resolution: "2560x1440", Scale: 1.0, X: 0, Y: 0},
+		{Name: "HDMI-1", Resolution: "2560x1440", Scale: 1.0, Mirror: "DP-1"},
+	}}
+	if warns := detectOverlaps(p); len(warns) != 0 {
+		t.Errorf("mirrored monitor should not trigger overlap: %v", warns)
+	}
+}

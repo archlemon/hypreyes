@@ -70,25 +70,27 @@ func getAllMonitors() ([]HyprMonitor, error) {
 }
 
 func applyProfile(p Profile) error {
+	// Step 1: clear mirrors best-effort one at a time (must precede mode/position calls).
 	for _, m := range p.Monitors {
-		// Clear any active mirror before applying a normal or disabled config,
-		// otherwise Hyprland ignores the mode/position call while mirroring.
 		if m.Mirror == "" && !m.Disabled {
 			clear := fmt.Sprintf(`hl.monitor({output=%q, mirror=""})`, m.Name)
-			cmd := exec.Command("hyprctl", "eval", clear)
-			cmd.CombinedOutput() // best-effort; ignore error if not mirroring
+			exec.Command("hyprctl", "eval", clear).CombinedOutput() //nolint:errcheck
 		}
+	}
 
-		lua := buildLuaMonitorCall(m)
-		cmd := exec.Command("hyprctl", "eval", lua)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("monitor %s: %w: %s", m.Name, err, out)
-		}
-		result := strings.TrimSpace(string(out))
-		if result != "ok" && !strings.HasPrefix(result, "ok") {
-			return fmt.Errorf("monitor %s: %s", m.Name, result)
-		}
+	// Step 2: apply all monitors in a single eval call so Hyprland sees the
+	// complete layout atomically and doesn't fire overlap warnings mid-apply.
+	var stmts []string
+	for _, m := range p.Monitors {
+		stmts = append(stmts, buildLuaMonitorCall(m))
+	}
+	out, err := exec.Command("hyprctl", "eval", strings.Join(stmts, "; ")).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("apply: %w: %s", err, out)
+	}
+	result := strings.TrimSpace(string(out))
+	if result != "ok" && !strings.HasPrefix(result, "ok") {
+		return fmt.Errorf("apply: %s", result)
 	}
 	return nil
 }
@@ -480,6 +482,56 @@ func gridCols(n int) int {
 	}
 }
 
+// monitorLogicalSize returns the logical (scaled) width and height for a
+// MonitorConfig. Resolution is "WxH"; scale defaults to 1 if zero.
+func monitorLogicalSize(mc MonitorConfig) (w, h int) {
+	parts := strings.SplitN(mc.Resolution, "x", 2)
+	if len(parts) == 2 {
+		pw, _ := strconv.Atoi(parts[0])
+		ph, _ := strconv.Atoi(parts[1])
+		scale := mc.Scale
+		if scale == 0 {
+			scale = 1
+		}
+		w = int(float64(pw) / scale)
+		h = int(float64(ph) / scale)
+	}
+	return
+}
+
+// detectOverlaps returns a warning string for every pair of active monitors
+// whose logical bounding rectangles overlap. Returns nil if layout is clean.
+func detectOverlaps(p Profile) []string {
+	type rect struct {
+		name     string
+		x, y     int
+		w, h     int
+	}
+	var rects []rect
+	for _, mc := range p.Monitors {
+		if mc.Disabled || mc.Mirror != "" {
+			continue
+		}
+		w, h := monitorLogicalSize(mc)
+		if w == 0 || h == 0 {
+			continue
+		}
+		rects = append(rects, rect{mc.Name, mc.X, mc.Y, w, h})
+	}
+	var warnings []string
+	for i := 0; i < len(rects); i++ {
+		for j := i + 1; j < len(rects); j++ {
+			a, b := rects[i], rects[j]
+			// AABB overlap test
+			if a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y {
+				warnings = append(warnings, fmt.Sprintf(
+					"%s and %s overlap (check positions/scale)", a.name, b.name))
+			}
+		}
+	}
+	return warnings
+}
+
 // ── TUI model ────────────────────────────────────────────────────────────────
 
 type screen int
@@ -647,7 +699,11 @@ func (m model) handleProfiles(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 		m.prevProfile = prev
-		m.status = fmt.Sprintf("Applied: %s", p.Name)
+		status := fmt.Sprintf("Applied: %s", p.Name)
+		if warns := detectOverlaps(p); len(warns) > 0 {
+			status += " — Warning: " + strings.Join(warns, "; ")
+		}
+		m.status = status
 		m.confirmYes = false
 		m.screen = screenConfirm
 
@@ -754,7 +810,11 @@ func (m model) handleQuickLayouts(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 		m.prevProfile = prev
-		m.status = fmt.Sprintf("Applied: %s", layout.Name)
+		status := fmt.Sprintf("Applied: %s", layout.Name)
+		if warns := detectOverlaps(layout.Profile); len(warns) > 0 {
+			status += " — Warning: " + strings.Join(warns, "; ")
+		}
+		m.status = status
 		m.confirmYes = false
 		m.screen = screenConfirm
 	}
@@ -855,7 +915,11 @@ func (m model) handleEditProfile(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.err = err.Error()
 			break
 		}
-		m.status = fmt.Sprintf("Saved: %s", m.editProfile.Name)
+		status := fmt.Sprintf("Saved: %s", m.editProfile.Name)
+		if warns := detectOverlaps(m.editProfile); len(warns) > 0 {
+			status += " — Warning: " + strings.Join(warns, "; ")
+		}
+		m.status = status
 		m.screen = screenProfiles
 
 	default:
@@ -1430,6 +1494,9 @@ func runCLI(args []string) {
 				os.Exit(1)
 			}
 			fmt.Printf("Applied: %s\n", p.Name)
+			for _, w := range detectOverlaps(*p) {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+			}
 
 		case "save":
 			if len(rest) < 2 {
@@ -1512,6 +1579,9 @@ func runCLI(args []string) {
 				os.Exit(1)
 			}
 			fmt.Printf("Applied: %s\n", target.Name)
+			for _, w := range detectOverlaps(target.Profile) {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+			}
 
 		default:
 			fmt.Fprintf(os.Stderr, "unknown layout subcommand: %q\n", rest[0])
