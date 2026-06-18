@@ -331,6 +331,7 @@ func TestGenerateQuickLayouts_Two_Count(t *testing.T) {
 
 func TestGenerateQuickLayouts_Two_SideBySide(t *testing.T) {
 	// monA has X=0, monB has X=2560 — sorted: monA, monB
+	// monA 2560x1440, monB 1920x1080; maxH=1440; monA Y=0, monB Y=(1440-1080)/2=180
 	layouts := generateQuickLayouts([]HyprMonitor{monA, monB})
 
 	sbs := layouts[0] // Side-by-Side →
@@ -340,12 +341,23 @@ func TestGenerateQuickLayouts_Two_SideBySide(t *testing.T) {
 	if sbs.Profile.Monitors[1].X != scaledWidth(monA) {
 		t.Errorf("sbs→ second monitor X: got %d want %d", sbs.Profile.Monitors[1].X, scaledWidth(monA))
 	}
-	if sbs.Profile.Monitors[0].Y != 0 || sbs.Profile.Monitors[1].Y != 0 {
-		t.Error("sbs→ Y should be 0 for both")
+	// tallest monitor (monA) Y=0; shorter monitor (monB) centered vertically
+	maxH := scaledHeight(monA)
+	if scaledHeight(monB) > maxH {
+		maxH = scaledHeight(monB)
+	}
+	wantAY := (maxH - scaledHeight(monA)) / 2
+	wantBY := (maxH - scaledHeight(monB)) / 2
+	if sbs.Profile.Monitors[0].Y != wantAY {
+		t.Errorf("sbs→ first monitor Y: got %d want %d", sbs.Profile.Monitors[0].Y, wantAY)
+	}
+	if sbs.Profile.Monitors[1].Y != wantBY {
+		t.Errorf("sbs→ second monitor Y: got %d want %d", sbs.Profile.Monitors[1].Y, wantBY)
 	}
 }
 
 func TestGenerateQuickLayouts_Two_Stacked(t *testing.T) {
+	// monA 2560x1440, monB 1920x1080; maxW=2560; monA X=0, monB X=(2560-1920)/2=320
 	layouts := generateQuickLayouts([]HyprMonitor{monA, monB})
 	stacked := layouts[2] // Stacked ↓
 	if stacked.Profile.Monitors[0].Y != 0 {
@@ -354,8 +366,18 @@ func TestGenerateQuickLayouts_Two_Stacked(t *testing.T) {
 	if stacked.Profile.Monitors[1].Y != scaledHeight(monA) {
 		t.Errorf("stacked↓ second Y: got %d want %d", stacked.Profile.Monitors[1].Y, scaledHeight(monA))
 	}
-	if stacked.Profile.Monitors[0].X != 0 || stacked.Profile.Monitors[1].X != 0 {
-		t.Error("stacked X should be 0 for both")
+	// widest monitor (monA) X=0; narrower monitor (monB) centered horizontally
+	maxW := scaledWidth(monA)
+	if scaledWidth(monB) > maxW {
+		maxW = scaledWidth(monB)
+	}
+	wantAX := (maxW - scaledWidth(monA)) / 2
+	wantBX := (maxW - scaledWidth(monB)) / 2
+	if stacked.Profile.Monitors[0].X != wantAX {
+		t.Errorf("stacked↓ first monitor X: got %d want %d", stacked.Profile.Monitors[0].X, wantAX)
+	}
+	if stacked.Profile.Monitors[1].X != wantBX {
+		t.Errorf("stacked↓ second monitor X: got %d want %d", stacked.Profile.Monitors[1].X, wantBX)
 	}
 }
 

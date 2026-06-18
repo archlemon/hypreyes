@@ -221,13 +221,21 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 	if n == 2 {
 		a, b := sorted[0], sorted[1]
 
+		// side-by-side: center monitors vertically within the taller one's height
+		maxH := scaledHeight(a)
+		if scaledHeight(b) > maxH {
+			maxH = scaledHeight(b)
+		}
+		aYcenter := (maxH - scaledHeight(a)) / 2
+		bYcenter := (maxH - scaledHeight(b)) / 2
+
 		// side-by-side: a left of b
 		layouts = append(layouts, QuickLayout{
 			Name: "Side-by-Side →",
 			Desc: fmt.Sprintf("%s | %s", a.Name, b.Name),
 			Profile: makeProfile("Side-by-Side →", []monitorPlacement{
-				{m: a, x: 0, y: 0},
-				{m: b, x: scaledWidth(a), y: 0},
+				{m: a, x: 0, y: aYcenter},
+				{m: b, x: scaledWidth(a), y: bYcenter},
 			}),
 		})
 
@@ -236,18 +244,26 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 			Name: "Side-by-Side ←",
 			Desc: fmt.Sprintf("%s | %s", b.Name, a.Name),
 			Profile: makeProfile("Side-by-Side ←", []monitorPlacement{
-				{m: b, x: 0, y: 0},
-				{m: a, x: scaledWidth(b), y: 0},
+				{m: b, x: 0, y: bYcenter},
+				{m: a, x: scaledWidth(b), y: aYcenter},
 			}),
 		})
+
+		// stacked: center monitors horizontally within the wider one's width
+		maxW := scaledWidth(a)
+		if scaledWidth(b) > maxW {
+			maxW = scaledWidth(b)
+		}
+		aXcenter := (maxW - scaledWidth(a)) / 2
+		bXcenter := (maxW - scaledWidth(b)) / 2
 
 		// stacked: a on top of b
 		layouts = append(layouts, QuickLayout{
 			Name: "Stacked ↓",
 			Desc: fmt.Sprintf("%s above %s", a.Name, b.Name),
 			Profile: makeProfile("Stacked ↓", []monitorPlacement{
-				{m: a, x: 0, y: 0},
-				{m: b, x: 0, y: scaledHeight(a)},
+				{m: a, x: aXcenter, y: 0},
+				{m: b, x: bXcenter, y: scaledHeight(a)},
 			}),
 		})
 
@@ -256,8 +272,8 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 			Name: "Stacked ↑",
 			Desc: fmt.Sprintf("%s above %s", b.Name, a.Name),
 			Profile: makeProfile("Stacked ↑", []monitorPlacement{
-				{m: b, x: 0, y: 0},
-				{m: a, x: 0, y: scaledHeight(b)},
+				{m: b, x: bXcenter, y: 0},
+				{m: a, x: aXcenter, y: scaledHeight(b)},
 			}),
 		})
 
@@ -305,11 +321,24 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 	}
 
 	// 3+ monitors
-	// Row: all side-by-side left→right
+
+	// find max height for row centering, max width for column centering
+	maxRowH := 0
+	maxColW := 0
+	for _, m := range sorted {
+		if scaledHeight(m) > maxRowH {
+			maxRowH = scaledHeight(m)
+		}
+		if scaledWidth(m) > maxColW {
+			maxColW = scaledWidth(m)
+		}
+	}
+
+	// Row: all side-by-side left→right, centered vertically
 	placements := make([]monitorPlacement, n)
 	x := 0
 	for i, m := range sorted {
-		placements[i] = monitorPlacement{m: m, x: x, y: 0}
+		placements[i] = monitorPlacement{m: m, x: x, y: (maxRowH - scaledHeight(m)) / 2}
 		x += scaledWidth(m)
 	}
 	layouts = append(layouts, QuickLayout{
@@ -318,11 +347,11 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 		Profile: makeProfile("Row →", placements),
 	})
 
-	// Row reversed
+	// Row reversed, centered vertically
 	placements = make([]monitorPlacement, n)
 	x = 0
 	for i := n - 1; i >= 0; i-- {
-		placements[i] = monitorPlacement{m: sorted[i], x: x, y: 0}
+		placements[i] = monitorPlacement{m: sorted[i], x: x, y: (maxRowH - scaledHeight(sorted[i])) / 2}
 		x += scaledWidth(sorted[i])
 	}
 	layouts = append(layouts, QuickLayout{
@@ -331,11 +360,11 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 		Profile: makeProfile("Row ←", placements),
 	})
 
-	// Column: all stacked top→bottom
+	// Column: all stacked top→bottom, centered horizontally
 	placements = make([]monitorPlacement, n)
 	y := 0
 	for i, m := range sorted {
-		placements[i] = monitorPlacement{m: m, x: 0, y: y}
+		placements[i] = monitorPlacement{m: m, x: (maxColW - scaledWidth(m)) / 2, y: y}
 		y += scaledHeight(m)
 	}
 	layouts = append(layouts, QuickLayout{
