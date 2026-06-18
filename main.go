@@ -185,8 +185,35 @@ func monitorsToProfile(name string, monitors []HyprMonitor) Profile {
 
 type QuickLayout struct {
 	Name    string
+	Key     string // CLI-safe identifier: lowercase, no symbols
 	Desc    string
 	Profile Profile
+}
+
+// layoutKey derives a shell-friendly key from a display name.
+// Arrows become directions, colons/spaces become hyphens, non-alphanum stripped.
+func layoutKey(name string) string {
+	r := strings.NewReplacer(
+		"→", "right",
+		"←", "left",
+		"↑", "up",
+		"↓", "down",
+		":", "",
+		" ", "-",
+	)
+	s := r.Replace(name)
+	var b strings.Builder
+	prev := '-'
+	for _, c := range strings.ToLower(s) {
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+			if c == '-' && prev == '-' {
+				continue // collapse repeated hyphens
+			}
+			b.WriteRune(c)
+			prev = c
+		}
+	}
+	return strings.Trim(b.String(), "-")
 }
 
 func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
@@ -209,14 +236,13 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 
 	var layouts []QuickLayout
 
+	ql := func(name, desc string, profile Profile) QuickLayout {
+		return QuickLayout{Name: name, Key: layoutKey(name), Desc: desc, Profile: profile}
+	}
+
 	if n == 1 {
-		layouts = append(layouts, QuickLayout{
-			Name: "Single",
-			Desc: "Monitor at origin",
-			Profile: makeProfile("Single", []monitorPlacement{
-				{m: sorted[0], x: 0, y: 0},
-			}),
-		})
+		layouts = append(layouts, ql("Single", "Monitor at origin",
+			makeProfile("Single", []monitorPlacement{{m: sorted[0], x: 0, y: 0}})))
 		return layouts
 	}
 
@@ -231,25 +257,17 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 		aYcenter := (maxH - scaledHeight(a)) / 2
 		bYcenter := (maxH - scaledHeight(b)) / 2
 
-		// side-by-side: a left of b
-		layouts = append(layouts, QuickLayout{
-			Name: "Side-by-Side →",
-			Desc: fmt.Sprintf("%s | %s", a.Name, b.Name),
-			Profile: makeProfile("Side-by-Side →", []monitorPlacement{
+		layouts = append(layouts, ql("Side-by-Side →", fmt.Sprintf("%s | %s", a.Name, b.Name),
+			makeProfile("Side-by-Side →", []monitorPlacement{
 				{m: a, x: 0, y: aYcenter},
 				{m: b, x: scaledWidth(a), y: bYcenter},
-			}),
-		})
+			})))
 
-		// side-by-side: b left of a
-		layouts = append(layouts, QuickLayout{
-			Name: "Side-by-Side ←",
-			Desc: fmt.Sprintf("%s | %s", b.Name, a.Name),
-			Profile: makeProfile("Side-by-Side ←", []monitorPlacement{
+		layouts = append(layouts, ql("Side-by-Side ←", fmt.Sprintf("%s | %s", b.Name, a.Name),
+			makeProfile("Side-by-Side ←", []monitorPlacement{
 				{m: b, x: 0, y: bYcenter},
 				{m: a, x: scaledWidth(b), y: aYcenter},
-			}),
-		})
+			})))
 
 		// stacked: center monitors horizontally within the wider one's width
 		maxW := scaledWidth(a)
@@ -259,65 +277,49 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 		aXcenter := (maxW - scaledWidth(a)) / 2
 		bXcenter := (maxW - scaledWidth(b)) / 2
 
-		// stacked: a on top of b
-		layouts = append(layouts, QuickLayout{
-			Name: "Stacked ↓",
-			Desc: fmt.Sprintf("%s above %s", a.Name, b.Name),
-			Profile: makeProfile("Stacked ↓", []monitorPlacement{
+		layouts = append(layouts, ql("Stacked ↓", fmt.Sprintf("%s above %s", a.Name, b.Name),
+			makeProfile("Stacked ↓", []monitorPlacement{
 				{m: a, x: aXcenter, y: 0},
 				{m: b, x: bXcenter, y: scaledHeight(a)},
-			}),
-		})
+			})))
 
-		// stacked: b on top of a
-		layouts = append(layouts, QuickLayout{
-			Name: "Stacked ↑",
-			Desc: fmt.Sprintf("%s above %s", b.Name, a.Name),
-			Profile: makeProfile("Stacked ↑", []monitorPlacement{
+		layouts = append(layouts, ql("Stacked ↑", fmt.Sprintf("%s above %s", b.Name, a.Name),
+			makeProfile("Stacked ↑", []monitorPlacement{
 				{m: b, x: bXcenter, y: 0},
 				{m: a, x: aXcenter, y: scaledHeight(b)},
-			}),
-		})
+			})))
 
-		// primary only: a
-		layouts = append(layouts, QuickLayout{
-			Name: fmt.Sprintf("Primary: %s", a.Name),
-			Desc: fmt.Sprintf("%s active, %s disabled", a.Name, b.Name),
-			Profile: makeProfile(fmt.Sprintf("Primary: %s", a.Name), []monitorPlacement{
+		layouts = append(layouts, ql(
+			fmt.Sprintf("Primary: %s", a.Name),
+			fmt.Sprintf("%s active, %s disabled", a.Name, b.Name),
+			makeProfile(fmt.Sprintf("Primary: %s", a.Name), []monitorPlacement{
 				{m: a, x: 0, y: 0},
 				{m: b, x: 0, y: 0, disabled: true},
-			}),
-		})
+			})))
 
-		// primary only: b
-		layouts = append(layouts, QuickLayout{
-			Name: fmt.Sprintf("Primary: %s", b.Name),
-			Desc: fmt.Sprintf("%s active, %s disabled", b.Name, a.Name),
-			Profile: makeProfile(fmt.Sprintf("Primary: %s", b.Name), []monitorPlacement{
+		layouts = append(layouts, ql(
+			fmt.Sprintf("Primary: %s", b.Name),
+			fmt.Sprintf("%s active, %s disabled", b.Name, a.Name),
+			makeProfile(fmt.Sprintf("Primary: %s", b.Name), []monitorPlacement{
 				{m: b, x: 0, y: 0},
 				{m: a, x: 0, y: 0, disabled: true},
-			}),
-		})
+			})))
 
-		// mirror: b clones a
-		layouts = append(layouts, QuickLayout{
-			Name: fmt.Sprintf("Mirror: %s → %s", a.Name, b.Name),
-			Desc: fmt.Sprintf("%s mirrors %s", b.Name, a.Name),
-			Profile: makeProfile(fmt.Sprintf("Mirror: %s → %s", a.Name, b.Name), []monitorPlacement{
+		layouts = append(layouts, ql(
+			fmt.Sprintf("Mirror: %s → %s", a.Name, b.Name),
+			fmt.Sprintf("%s mirrors %s", b.Name, a.Name),
+			makeProfile(fmt.Sprintf("Mirror: %s → %s", a.Name, b.Name), []monitorPlacement{
 				{m: a, x: 0, y: 0},
 				{m: b, mirror: a.Name},
-			}),
-		})
+			})))
 
-		// mirror: a clones b
-		layouts = append(layouts, QuickLayout{
-			Name: fmt.Sprintf("Mirror: %s → %s", b.Name, a.Name),
-			Desc: fmt.Sprintf("%s mirrors %s", a.Name, b.Name),
-			Profile: makeProfile(fmt.Sprintf("Mirror: %s → %s", b.Name, a.Name), []monitorPlacement{
+		layouts = append(layouts, ql(
+			fmt.Sprintf("Mirror: %s → %s", b.Name, a.Name),
+			fmt.Sprintf("%s mirrors %s", a.Name, b.Name),
+			makeProfile(fmt.Sprintf("Mirror: %s → %s", b.Name, a.Name), []monitorPlacement{
 				{m: b, x: 0, y: 0},
 				{m: a, mirror: b.Name},
-			}),
-		})
+			})))
 
 		return layouts
 	}
@@ -343,11 +345,7 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 		placements[i] = monitorPlacement{m: m, x: x, y: (maxRowH - scaledHeight(m)) / 2}
 		x += scaledWidth(m)
 	}
-	layouts = append(layouts, QuickLayout{
-		Name: "Row →",
-		Desc: "All monitors side-by-side",
-		Profile: makeProfile("Row →", placements),
-	})
+	layouts = append(layouts, ql("Row →", "All monitors side-by-side", makeProfile("Row →", placements)))
 
 	// Row reversed, centered vertically
 	placements = make([]monitorPlacement, n)
@@ -356,11 +354,7 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 		placements[i] = monitorPlacement{m: sorted[i], x: x, y: (maxRowH - scaledHeight(sorted[i])) / 2}
 		x += scaledWidth(sorted[i])
 	}
-	layouts = append(layouts, QuickLayout{
-		Name: "Row ←",
-		Desc: "All monitors side-by-side (reversed)",
-		Profile: makeProfile("Row ←", placements),
-	})
+	layouts = append(layouts, ql("Row ←", "All monitors side-by-side (reversed)", makeProfile("Row ←", placements)))
 
 	// Column: all stacked top→bottom, centered horizontally
 	placements = make([]monitorPlacement, n)
@@ -369,11 +363,7 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 		placements[i] = monitorPlacement{m: m, x: (maxColW - scaledWidth(m)) / 2, y: y}
 		y += scaledHeight(m)
 	}
-	layouts = append(layouts, QuickLayout{
-		Name: "Column ↓",
-		Desc: "All monitors stacked vertically",
-		Profile: makeProfile("Column ↓", placements),
-	})
+	layouts = append(layouts, ql("Column ↓", "All monitors stacked vertically", makeProfile("Column ↓", placements)))
 
 	// Grid: √n cols, rows fill down
 	cols := gridCols(n)
@@ -401,11 +391,9 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 		row, col := i/cols, i%cols
 		placements[i] = monitorPlacement{m: m, x: colOffsets[col], y: rowOffsets[row]}
 	}
-	layouts = append(layouts, QuickLayout{
-		Name: fmt.Sprintf("Grid (%dx%d)", cols, (n+cols-1)/cols),
-		Desc: "Monitors arranged in a grid",
-		Profile: makeProfile(fmt.Sprintf("Grid %dx%d", cols, (n+cols-1)/cols), placements),
-	})
+	gridName := fmt.Sprintf("Grid (%dx%d)", cols, (n+cols-1)/cols)
+	layouts = append(layouts, ql(gridName, "Monitors arranged in a grid",
+		makeProfile(fmt.Sprintf("Grid %dx%d", cols, (n+cols-1)/cols), placements)))
 
 	// Primary only options for each monitor
 	for _, primary := range sorted {
@@ -417,11 +405,7 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 				pl = append(pl, monitorPlacement{m: other, x: 0, y: 0, disabled: true})
 			}
 		}
-		layouts = append(layouts, QuickLayout{
-			Name: name,
-			Desc: fmt.Sprintf("Only %s active", primary.Name),
-			Profile: makeProfile(name, pl),
-		})
+		layouts = append(layouts, ql(name, fmt.Sprintf("Only %s active", primary.Name), makeProfile(name, pl)))
 	}
 
 	return layouts
@@ -1122,7 +1106,8 @@ func (m model) viewQuickLayouts() string {
 	} else {
 		for i, ql := range m.quickLayouts {
 			nameCol := fmt.Sprintf("%-22s", ql.Name)
-			row := nameCol + "  " + ql.Desc
+			keyCol := fmt.Sprintf("%-30s", ql.Key)
+			row := nameCol + "  " + keyCol + "  " + ql.Desc
 			if i == m.quickCursor {
 				b.WriteString(styleSelected.Render(row) + "\n")
 			} else {
@@ -1411,8 +1396,8 @@ Commands:
   profile apply <name>       Apply a profile
   profile save <name>        Snapshot live state as a new profile
   profile delete <name>      Delete a profile (cannot delete Default)
-  layout list                List quick layouts
-  layout apply <name>        Apply a quick layout by name
+  layout list                List quick layouts (shows key and name)
+  layout apply <key>         Apply a quick layout by key (or full name)
 `)
 }
 
@@ -1553,24 +1538,24 @@ func runCLI(args []string) {
 		switch rest[0] {
 		case "list":
 			for _, ql := range layouts {
-				fmt.Printf("%-24s  %s\n", ql.Name, ql.Desc)
+				fmt.Printf("%-32s  %-26s  %s\n", ql.Key, ql.Name, ql.Desc)
 			}
 
 		case "apply":
 			if len(rest) < 2 {
-				fmt.Fprintln(os.Stderr, "usage: hypreyes layout apply <name>")
+				fmt.Fprintln(os.Stderr, "usage: hypreyes layout apply <key>")
 				os.Exit(1)
 			}
-			name := strings.Join(rest[1:], " ")
+			arg := strings.Join(rest[1:], " ")
 			var target *QuickLayout
 			for i := range layouts {
-				if layouts[i].Name == name {
+				if layouts[i].Key == arg || layouts[i].Name == arg {
 					target = &layouts[i]
 					break
 				}
 			}
 			if target == nil {
-				fmt.Fprintf(os.Stderr, "layout not found: %q\n", name)
+				fmt.Fprintf(os.Stderr, "layout not found: %q\n", arg)
 				fmt.Fprintln(os.Stderr, "run 'hypreyes layout list' to see available layouts")
 				os.Exit(1)
 			}

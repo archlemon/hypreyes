@@ -107,8 +107,9 @@ hypreyes profile delete "Gaming"
 
 # Quick layouts
 hypreyes layout list
-hypreyes layout apply "Side-by-Side →"
-hypreyes layout apply "Mirror: DP-4 → HDMI-A-1"
+hypreyes layout apply side-by-side-right
+hypreyes layout apply stacked-down
+hypreyes layout apply mirror-dp-4-right-hdmi-a-1
 ```
 
 Multi-word names work without quoting in most shells but quotes are recommended.
