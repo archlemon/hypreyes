@@ -1055,3 +1055,157 @@ func TestDetectOverlaps_MirrorIgnored(t *testing.T) {
 		t.Errorf("mirrored monitor should not trigger overlap: %v", warns)
 	}
 }
+
+// ── quick layout tweaks ──────────────────────────────────────────────────────
+
+func TestStepScale_Up(t *testing.T) {
+	cases := []struct{ in, want float64 }{
+		{1.0, 1.2},
+		{1.25, 1.333333},
+		{1.5, 1.6},
+		{3.0, 3.0}, // clamp at top
+		{2.9, 3.0},
+	}
+	for _, c := range cases {
+		if got := stepScale(c.in, +1); got != c.want {
+			t.Errorf("stepScale(%v, +1) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestStepScale_Down(t *testing.T) {
+	cases := []struct{ in, want float64 }{
+		{1.0, 1.0}, // clamp at bottom
+		{1.2, 1.0},
+		{1.333333, 1.25},
+		{2.0, 1.75},
+		{0.5, 1.0}, // below range snaps to first preset
+	}
+	for _, c := range cases {
+		if got := stepScale(c.in, -1); got != c.want {
+			t.Errorf("stepScale(%v, -1) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestParseModeString(t *testing.T) {
+	w, h, rr, ok := parseModeString("1920x1080@60.00Hz")
+	if !ok || w != 1920 || h != 1080 || rr != 60.0 {
+		t.Errorf("got %d %d %v %v", w, h, rr, ok)
+	}
+	if _, _, _, ok := parseModeString("preferred"); ok {
+		t.Error("expected failure for non-mode string")
+	}
+	if _, _, _, ok := parseModeString("1920x1080"); ok {
+		t.Error("expected failure without refresh rate")
+	}
+}
+
+func TestCycleMonitorMode(t *testing.T) {
+	m := HyprMonitor{
+		Name: "DP-1", Width: 2560, Height: 1440, RefreshRate: 144,
+		AvailModes: []string{"2560x1440@144.00Hz", "2560x1440@60.00Hz", "1920x1080@60.00Hz"},
+	}
+	cycleMonitorMode(&m)
+	if m.Width != 2560 || m.Height != 1440 || m.RefreshRate != 60 {
+		t.Errorf("after 1 cycle: %dx%d@%v", m.Width, m.Height, m.RefreshRate)
+	}
+	cycleMonitorMode(&m)
+	if m.Width != 1920 || m.Height != 1080 || m.RefreshRate != 60 {
+		t.Errorf("after 2 cycles: %dx%d@%v", m.Width, m.Height, m.RefreshRate)
+	}
+	cycleMonitorMode(&m)
+	if m.Width != 2560 || m.Height != 1440 || m.RefreshRate != 144 {
+		t.Errorf("after 3 cycles (wrap): %dx%d@%v", m.Width, m.Height, m.RefreshRate)
+	}
+}
+
+func TestCycleMonitorMode_SingleMode(t *testing.T) {
+	m := HyprMonitor{Name: "DP-1", Width: 1920, Height: 1080, RefreshRate: 60,
+		AvailModes: []string{"1920x1080@60.00Hz"}}
+	cycleMonitorMode(&m)
+	if m.Width != 1920 || m.RefreshRate != 60 {
+		t.Errorf("single mode should be no-op: %dx%d@%v", m.Width, m.Height, m.RefreshRate)
+	}
+}
+
+func TestParseScaleOverrides(t *testing.T) {
+	keys, ov, err := parseScaleOverrides([]string{"side-by-side-right", "--scale", "HDMI-1=1.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(keys, " ") != "side-by-side-right" {
+		t.Errorf("keys = %v", keys)
+	}
+	if ov["HDMI-1"] != 1.5 {
+		t.Errorf("overrides = %v", ov)
+	}
+}
+
+func TestParseScaleOverrides_EqualsForm(t *testing.T) {
+	keys, ov, err := parseScaleOverrides([]string{"--scale=DP-1=2", "row-right"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(keys, " ") != "row-right" || ov["DP-1"] != 2.0 {
+		t.Errorf("keys=%v overrides=%v", keys, ov)
+	}
+}
+
+func TestParseScaleOverrides_Errors(t *testing.T) {
+	if _, _, err := parseScaleOverrides([]string{"key", "--scale"}); err == nil {
+		t.Error("dangling --scale should error")
+	}
+	if _, _, err := parseScaleOverrides([]string{"--scale", "HDMI-1"}); err == nil {
+		t.Error("missing =FACTOR should error")
+	}
+	if _, _, err := parseScaleOverrides([]string{"--scale", "HDMI-1=abc"}); err == nil {
+		t.Error("non-numeric factor should error")
+	}
+	if _, _, err := parseScaleOverrides([]string{"--scale", "HDMI-1=0"}); err == nil {
+		t.Error("zero factor should error")
+	}
+}
+
+func TestApplyScaleOverrides(t *testing.T) {
+	monitors := []HyprMonitor{mon("DP-1", 2560, 1440, 144, 0, 0, 1.0), mon("HDMI-1", 3840, 2160, 60, 2560, 0, 1.0)}
+	if err := applyScaleOverrides(monitors, map[string]float64{"HDMI-1": 1.5}); err != nil {
+		t.Fatal(err)
+	}
+	if monitors[1].Scale != 1.5 || monitors[0].Scale != 1.0 {
+		t.Errorf("scales = %v, %v", monitors[0].Scale, monitors[1].Scale)
+	}
+	if err := applyScaleOverrides(monitors, map[string]float64{"nope": 2}); err == nil {
+		t.Error("unknown monitor should error")
+	}
+}
+
+func TestScaleOverrideAffectsLayout(t *testing.T) {
+	monitors := []HyprMonitor{mon("DP-1", 2560, 1440, 144, 0, 0, 1.0), mon("HDMI-1", 3840, 2160, 60, 2560, 0, 1.0)}
+	if err := applyScaleOverrides(monitors, map[string]float64{"HDMI-1": 1.5}); err != nil {
+		t.Fatal(err)
+	}
+	layouts := generateQuickLayouts(monitors)
+	var sbs *QuickLayout
+	for i := range layouts {
+		if layouts[i].Key == "side-by-side-right" {
+			sbs = &layouts[i]
+			break
+		}
+	}
+	if sbs == nil {
+		t.Fatal("side-by-side-right layout not found")
+	}
+	// HDMI-1 logical size 3840/1.5=2560 x 2160/1.5=1440; DP-1 is 2560x1440.
+	// Same heights -> both at y=0; HDMI-1 placed at x=2560 with scale 1.5.
+	for _, mc := range sbs.Profile.Monitors {
+		if mc.Name == "HDMI-1" {
+			if mc.Scale != 1.5 {
+				t.Errorf("HDMI-1 scale = %v, want 1.5", mc.Scale)
+			}
+			if mc.X != 2560 || mc.Y != 0 {
+				t.Errorf("HDMI-1 pos = %d,%d, want 2560,0", mc.X, mc.Y)
+			}
+		}
+	}
+}

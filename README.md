@@ -70,9 +70,15 @@ hypreyes
 
 | Key | Action |
 |-----|--------|
-| `↑↓` / `jk` | Navigate |
+| `↑↓` / `jk` | Navigate layouts |
 | `Enter` | Apply selected layout |
+| `Tab` | Select a monitor to tweak |
+| `+` / `-` | Step the selected monitor's scale through common presets |
+| `s` | Type an exact scale for the selected monitor |
+| `m` | Cycle the selected monitor's resolution/refresh mode |
 | `Esc` | Back |
+
+Tweaks (scale, mode) apply to the pending layout only — positions recompute immediately, and nothing changes on screen until you apply a layout. Handy when you plug in an external monitor that needs a different scale than your main one: `Tab` to it, bump the scale, then apply Side-by-Side.
 
 Layouts are generated from the current live monitor state. For two monitors: Side-by-Side (both directions), Stacked (both directions), Primary (each monitor), Mirror (both directions). For three or more: Row, Column, Grid, and one Primary layout per monitor.
 
@@ -110,6 +116,10 @@ hypreyes layout list
 hypreyes layout apply side-by-side-right
 hypreyes layout apply stacked-down
 hypreyes layout apply mirror-dp-4-right-hdmi-a-1
+
+# Override a monitor's scale before the layout is computed (repeatable)
+hypreyes layout apply side-by-side-right --scale HDMI-A-1=1.5
+hypreyes layout apply row-right --scale HDMI-A-1=1.5 --scale DP-1=1.25
 ```
 
 Multi-word names work without quoting in most shells but quotes are recommended.

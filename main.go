@@ -18,19 +18,19 @@ import (
 // ── types ────────────────────────────────────────────────────────────────────
 
 type HyprMonitor struct {
-	ID           int      `json:"id"`
-	Name         string   `json:"name"`
-	Description  string   `json:"description"`
-	Width        int      `json:"width"`
-	Height       int      `json:"height"`
-	RefreshRate  float64  `json:"refreshRate"`
-	X            int      `json:"x"`
-	Y            int      `json:"y"`
-	Scale        float64  `json:"scale"`
-	Transform    int      `json:"transform"`
-	Disabled     bool     `json:"disabled"`
-	MirrorOf     string   `json:"mirrorOf"`
-	AvailModes   []string `json:"availableModes"`
+	ID          int      `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Width       int      `json:"width"`
+	Height      int      `json:"height"`
+	RefreshRate float64  `json:"refreshRate"`
+	X           int      `json:"x"`
+	Y           int      `json:"y"`
+	Scale       float64  `json:"scale"`
+	Transform   int      `json:"transform"`
+	Disabled    bool     `json:"disabled"`
+	MirrorOf    string   `json:"mirrorOf"`
+	AvailModes  []string `json:"availableModes"`
 }
 
 type MonitorConfig struct {
@@ -411,6 +411,80 @@ func generateQuickLayouts(monitors []HyprMonitor) []QuickLayout {
 	return layouts
 }
 
+// scalePresets are common Hyprland fractional scales, ascending.
+var scalePresets = []float64{1.0, 1.2, 1.25, 1.333333, 1.5, 1.6, 1.666667, 1.75, 2.0, 2.4, 3.0}
+
+// stepScale returns the next preset above (dir > 0) or below (dir < 0) the
+// current scale. Clamps at the ends of the preset list.
+func stepScale(current float64, dir int) float64 {
+	const eps = 0.01
+	if dir > 0 {
+		for _, p := range scalePresets {
+			if p > current+eps {
+				return p
+			}
+		}
+		return scalePresets[len(scalePresets)-1]
+	}
+	for i := len(scalePresets) - 1; i >= 0; i-- {
+		if scalePresets[i] < current-eps {
+			return scalePresets[i]
+		}
+	}
+	return scalePresets[0]
+}
+
+// parseModeString parses "WxH@RR.RRHz" (Hz suffix optional).
+func parseModeString(mode string) (w, h int, rr float64, ok bool) {
+	mode = strings.TrimSuffix(strings.TrimSpace(mode), "Hz")
+	resPart, rrPart, found := strings.Cut(mode, "@")
+	if !found {
+		return 0, 0, 0, false
+	}
+	ws, hs, found := strings.Cut(resPart, "x")
+	if !found {
+		return 0, 0, 0, false
+	}
+	w, err1 := strconv.Atoi(ws)
+	h, err2 := strconv.Atoi(hs)
+	rr, err3 := strconv.ParseFloat(rrPart, 64)
+	if err1 != nil || err2 != nil || err3 != nil || w <= 0 || h <= 0 {
+		return 0, 0, 0, false
+	}
+	return w, h, rr, true
+}
+
+// cycleMonitorMode advances the monitor to its next available mode.
+// No-op if the monitor has fewer than two parseable modes.
+func cycleMonitorMode(m *HyprMonitor) {
+	if len(m.AvailModes) < 2 {
+		return
+	}
+	current := -1
+	for i, mode := range m.AvailModes {
+		w, h, rr, ok := parseModeString(mode)
+		if ok && w == m.Width && h == m.Height && absFloat(rr-m.RefreshRate) < 0.5 {
+			current = i
+			break
+		}
+	}
+	// try each following mode until one parses
+	for step := 1; step <= len(m.AvailModes); step++ {
+		next := (current + step) % len(m.AvailModes)
+		if w, h, rr, ok := parseModeString(m.AvailModes[next]); ok {
+			m.Width, m.Height, m.RefreshRate = w, h, rr
+			return
+		}
+	}
+}
+
+func absFloat(f float64) float64 {
+	if f < 0 {
+		return -f
+	}
+	return f
+}
+
 type monitorPlacement struct {
 	m        HyprMonitor
 	x, y     int
@@ -487,9 +561,9 @@ func monitorLogicalSize(mc MonitorConfig) (w, h int) {
 // whose logical bounding rectangles overlap. Returns nil if layout is clean.
 func detectOverlaps(p Profile) []string {
 	type rect struct {
-		name     string
-		x, y     int
-		w, h     int
+		name string
+		x, y int
+		w, h int
 	}
 	var rects []rect
 	for _, mc := range p.Monitors {
@@ -572,16 +646,19 @@ type model struct {
 	modeCursor int
 
 	// save prompt
-	saveInput     string
-	saveLive      []HyprMonitor
+	saveInput string
+	saveLive  []HyprMonitor
 
 	// quick layouts
-	quickLayouts  []QuickLayout
-	quickCursor   int
+	quickLayouts    []QuickLayout
+	quickCursor     int
+	quickMonCursor  int
+	quickScaleEdit  bool
+	quickScaleInput string
 
 	// confirm
-	prevProfile  *Profile
-	confirmYes   bool
+	prevProfile *Profile
+	confirmYes  bool
 
 	err    string
 	status string
@@ -595,10 +672,10 @@ type monitorsLoaded struct{ monitors []HyprMonitor }
 
 func initialModel(cfg *Config, cfgPath string, live []HyprMonitor) model {
 	return model{
-		screen:       screenProfiles,
-		cfg:          cfg,
-		cfgPath:      cfgPath,
-		liveMonitors: live,
+		screen:        screenProfiles,
+		cfg:           cfg,
+		cfgPath:       cfgPath,
+		liveMonitors:  live,
 		profileCursor: 0,
 	}
 }
@@ -759,13 +836,58 @@ func (m model) handleProfiles(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.liveMonitors = live
 		m.quickLayouts = generateQuickLayouts(live)
 		m.quickCursor = 0
+		m.quickMonCursor = 0
+		m.quickScaleEdit = false
+		m.quickScaleInput = ""
 		m.screen = screenQuickLayouts
 	}
 	return m, nil
 }
 
+// regenQuickLayouts rebuilds layouts from liveMonitors (after a tweak),
+// keeping the layout cursor in range.
+func (m *model) regenQuickLayouts() {
+	m.quickLayouts = generateQuickLayouts(m.liveMonitors)
+	if m.quickCursor >= len(m.quickLayouts) {
+		m.quickCursor = len(m.quickLayouts) - 1
+	}
+	if m.quickCursor < 0 {
+		m.quickCursor = 0
+	}
+}
+
 func (m model) handleQuickLayouts(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.err = ""
+
+	if m.quickScaleEdit {
+		switch msg.String() {
+		case "ctrl+c":
+			return m, tea.Quit
+		case "esc":
+			m.quickScaleEdit = false
+			m.quickScaleInput = ""
+		case "enter":
+			v, err := strconv.ParseFloat(strings.TrimSpace(m.quickScaleInput), 64)
+			if err != nil || v <= 0 {
+				m.err = "Invalid scale (use e.g. 1.25)"
+				break
+			}
+			m.liveMonitors[m.quickMonCursor].Scale = v
+			m.quickScaleEdit = false
+			m.quickScaleInput = ""
+			m.regenQuickLayouts()
+		case "backspace":
+			if len(m.quickScaleInput) > 0 {
+				m.quickScaleInput = m.quickScaleInput[:len(m.quickScaleInput)-1]
+			}
+		default:
+			if len(msg.String()) == 1 {
+				m.quickScaleInput += msg.String()
+			}
+		}
+		return m, nil
+	}
+
 	switch msg.String() {
 	case "q", "ctrl+c":
 		return m, tea.Quit
@@ -781,6 +903,37 @@ func (m model) handleQuickLayouts(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		if m.quickCursor < len(m.quickLayouts)-1 {
 			m.quickCursor++
+		}
+
+	case "tab":
+		if len(m.liveMonitors) > 0 {
+			m.quickMonCursor = (m.quickMonCursor + 1) % len(m.liveMonitors)
+		}
+
+	case "+", "=":
+		if len(m.liveMonitors) > 0 {
+			mon := &m.liveMonitors[m.quickMonCursor]
+			mon.Scale = stepScale(mon.Scale, +1)
+			m.regenQuickLayouts()
+		}
+
+	case "-", "_":
+		if len(m.liveMonitors) > 0 {
+			mon := &m.liveMonitors[m.quickMonCursor]
+			mon.Scale = stepScale(mon.Scale, -1)
+			m.regenQuickLayouts()
+		}
+
+	case "s":
+		if len(m.liveMonitors) > 0 {
+			m.quickScaleEdit = true
+			m.quickScaleInput = fmt.Sprintf("%.4g", m.liveMonitors[m.quickMonCursor].Scale)
+		}
+
+	case "m":
+		if len(m.liveMonitors) > 0 {
+			cycleMonitorMode(&m.liveMonitors[m.quickMonCursor])
+			m.regenQuickLayouts()
 		}
 
 	case "enter":
@@ -1101,6 +1254,23 @@ func (m model) viewQuickLayouts() string {
 	b.WriteString(styleTitle.Render("hypreyes — Quick Layouts") + "\n")
 	b.WriteString(styleDim.Render(fmt.Sprintf("%d monitor(s) detected", len(m.liveMonitors))) + "\n\n")
 
+	// Tweak panel: adjust scale/mode per monitor before picking a layout.
+	b.WriteString(styleHeader.Render("Monitors:") + "\n")
+	for i, mon := range m.liveMonitors {
+		scaleVal := fmt.Sprintf("%.4g", mon.Scale)
+		if m.quickScaleEdit && i == m.quickMonCursor {
+			scaleVal = m.quickScaleInput + "_"
+		}
+		row := fmt.Sprintf("%-12s  %dx%d@%.0fHz  scale=%s",
+			mon.Name, mon.Width, mon.Height, mon.RefreshRate, scaleVal)
+		if i == m.quickMonCursor {
+			b.WriteString(styleSelected.Render(row) + "\n")
+		} else {
+			b.WriteString(styleNormal.Render(row) + "\n")
+		}
+	}
+	b.WriteString("\n")
+
 	if len(m.quickLayouts) == 0 {
 		b.WriteString(styleDim.Render("No layouts available.") + "\n")
 	} else {
@@ -1134,7 +1304,11 @@ func (m model) viewQuickLayouts() string {
 	}
 
 	b.WriteString("\n")
-	b.WriteString(styleDim.Render("[enter] apply  [↑↓/jk] navigate  [esc] back") + "\n")
+	if m.quickScaleEdit {
+		b.WriteString(styleDim.Render("[enter] set scale  [esc] cancel") + "\n")
+	} else {
+		b.WriteString(styleDim.Render("[enter] apply  [↑↓/jk] navigate  [tab] select monitor  [+/-] scale  [s] type scale  [m] cycle mode  [esc] back") + "\n")
+	}
 	if m.err != "" {
 		b.WriteString(styleErr.Render("Error: "+m.err) + "\n")
 	}
@@ -1385,6 +1559,62 @@ func findProfile(cfg *Config, name string) (int, *Profile) {
 	return -1, nil
 }
 
+// parseScaleOverrides splits args into layout-key words and --scale NAME=FACTOR
+// overrides. Accepts both "--scale NAME=F" and "--scale=NAME=F".
+func parseScaleOverrides(args []string) (keyArgs []string, overrides map[string]float64, err error) {
+	overrides = map[string]float64{}
+	parse := func(spec string) error {
+		name, val, found := strings.Cut(spec, "=")
+		if !found || name == "" {
+			return fmt.Errorf("invalid --scale %q (expected MONITOR=FACTOR)", spec)
+		}
+		f, perr := strconv.ParseFloat(val, 64)
+		if perr != nil || f <= 0 {
+			return fmt.Errorf("invalid scale factor %q for monitor %q", val, name)
+		}
+		overrides[name] = f
+		return nil
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--scale":
+			if i+1 >= len(args) {
+				return nil, nil, fmt.Errorf("--scale requires MONITOR=FACTOR")
+			}
+			i++
+			if err := parse(args[i]); err != nil {
+				return nil, nil, err
+			}
+		case strings.HasPrefix(a, "--scale="):
+			if err := parse(strings.TrimPrefix(a, "--scale=")); err != nil {
+				return nil, nil, err
+			}
+		default:
+			keyArgs = append(keyArgs, a)
+		}
+	}
+	return keyArgs, overrides, nil
+}
+
+// applyScaleOverrides mutates monitor scales in place; errors on unknown names.
+func applyScaleOverrides(monitors []HyprMonitor, overrides map[string]float64) error {
+	for name, scale := range overrides {
+		found := false
+		for i := range monitors {
+			if monitors[i].Name == name {
+				monitors[i].Scale = scale
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("monitor not found: %q (run 'hypreyes monitors')", name)
+		}
+	}
+	return nil
+}
+
 func cmdHelp() {
 	fmt.Print(`Usage: hypreyes [command]
 
@@ -1398,6 +1628,8 @@ Commands:
   profile delete <name>      Delete a profile (cannot delete Default)
   layout list                List quick layouts (shows key and name)
   layout apply <key>         Apply a quick layout by key (or full name)
+    --scale MONITOR=FACTOR   Override a monitor's scale before layout
+                             (repeatable, e.g. --scale HDMI-A-1=1.5)
 `)
 }
 
@@ -1534,19 +1766,28 @@ func runCLI(args []string) {
 			cmdHelp()
 			os.Exit(1)
 		}
-		layouts := generateQuickLayouts(live)
 		switch rest[0] {
 		case "list":
-			for _, ql := range layouts {
+			for _, ql := range generateQuickLayouts(live) {
 				fmt.Printf("%-32s  %-26s  %s\n", ql.Key, ql.Name, ql.Desc)
 			}
 
 		case "apply":
-			if len(rest) < 2 {
-				fmt.Fprintln(os.Stderr, "usage: hypreyes layout apply <key>")
+			keyArgs, overrides, err := parseScaleOverrides(rest[1:])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "%v\n", err)
 				os.Exit(1)
 			}
-			arg := strings.Join(rest[1:], " ")
+			if len(keyArgs) == 0 {
+				fmt.Fprintln(os.Stderr, "usage: hypreyes layout apply <key> [--scale MONITOR=FACTOR ...]")
+				os.Exit(1)
+			}
+			if err := applyScaleOverrides(live, overrides); err != nil {
+				fmt.Fprintf(os.Stderr, "%v\n", err)
+				os.Exit(1)
+			}
+			layouts := generateQuickLayouts(live)
+			arg := strings.Join(keyArgs, " ")
 			var target *QuickLayout
 			for i := range layouts {
 				if layouts[i].Key == arg || layouts[i].Name == arg {
