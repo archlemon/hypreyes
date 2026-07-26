@@ -126,6 +126,9 @@ discarding them.
 ## CLI
 
 ```sh
+# Print the version
+hypreyes version
+
 # List connected monitors
 hypreyes monitors
 

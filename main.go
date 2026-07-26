@@ -13,6 +13,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// version is stamped at build time via -ldflags "-X main.version=...".
+var version = "dev"
+
 // ── types ────────────────────────────────────────────────────────────────────
 
 type HyprMonitor struct {
@@ -782,12 +785,18 @@ Commands:
   layout apply <key>         Apply a quick layout by key (or full name)
     --scale MONITOR=FACTOR   Override a monitor's scale before layout
                              (repeatable, e.g. --scale HDMI-A-1=1.5)
+  version                    Print the version and exit
 `)
 }
 
 func runCLI(args []string) {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		cmdHelp()
+		return
+	}
+
+	if args[0] == "version" || args[0] == "--version" || args[0] == "-v" {
+		fmt.Printf("hypreyes %s\n", version)
 		return
 	}
 
