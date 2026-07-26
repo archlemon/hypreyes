@@ -6,7 +6,9 @@ Ephemeral Hyprland monitor profile manager. Switch between monitor configuration
 
 - Save and switch named monitor profiles
 - Quick layouts (side-by-side, stacked, mirrored, primary-only, grid) generated from live monitor state
-- Confirm/revert prompt after every apply — press No or Esc to undo
+- Visual layout diagrams — see where each monitor lands before you apply
+- Confirm/revert prompt after every apply, with a 15s auto-revert if you can't see the screen to answer
+- Type-to-filter profile and layout lists
 - Full TUI and CLI — all actions available both ways
 - Config stored in `~/.config/hypreyes/profiles.yaml`
 - Default profile seeded from live state on first run; cannot be deleted
@@ -57,20 +59,30 @@ hypreyes
 | Key | Action |
 |-----|--------|
 | `↑↓` / `jk` | Navigate |
+| `g` / `G` | Jump to first / last |
+| `/` | Filter by name (`Esc` clears, `Enter` keeps the filter and returns to the list) |
 | `Enter` | Apply selected profile |
 | `n` | New profile (from live state, opens editor) |
 | `s` | Snapshot live state → open in editor |
 | `S` | Quick save — prompt for name, save immediately |
 | `e` | Edit selected profile |
+| `r` | Rename selected profile |
 | `d` | Delete selected profile |
 | `l` | Open quick layouts |
+| `?` | Toggle full help |
 | `q` | Quit |
+
+The highlighted profile is drawn as a to-scale diagram showing where each
+monitor sits, so you can tell Side-by-Side from Stacked at a glance. Disabled
+and mirrored monitors are listed beneath the diagram rather than drawn, since
+they take up no space in the virtual desktop.
 
 ### Quick layouts
 
 | Key | Action |
 |-----|--------|
 | `↑↓` / `jk` | Navigate layouts |
+| `/` | Filter layouts by name, key or description |
 | `Enter` | Apply selected layout |
 | `Tab` | Select a monitor to tweak |
 | `+` / `-` | Step the selected monitor's scale through common presets |
@@ -84,20 +96,32 @@ Layouts are generated from the current live monitor state. For two monitors: Sid
 
 ### Confirm screen
 
-Shown after every apply. Default selection is **No (revert)**.
+Shown after every apply. Default selection is **Revert**.
 
 | Key | Action |
 |-----|--------|
-| `←→` / `hl` | Toggle Yes/No |
+| `←→` / `hl` / `Tab` | Toggle Keep/Revert |
 | `Enter` | Confirm selection |
-| `y` | Accept (keep new layout) |
+| `y` | Keep the new layout |
 | `n` / `Esc` | Revert to previous state |
+
+A countdown runs for 15 seconds. If it reaches zero the previous layout is
+restored automatically — the case this protects against is applying a layout
+that leaves you with no readable screen to answer the prompt on.
 
 ### Edit profile
 
 Navigate with `Tab` / `↑↓`. Press `Enter` on a monitor to edit its settings. `Ctrl+S` saves.
 
-In monitor edit, `↑↓` on Resolution scrolls through available modes reported by Hyprland. All other fields accept direct text input.
+The name field is a real text input: arrow keys, `Home`/`End` and paste all work,
+and letters such as `j`, `k` and `q` type normally instead of being read as
+navigation. A live diagram below the monitor list updates as you edit, and
+overlapping monitors are flagged before you save.
+
+In monitor edit, `↑↓` on Resolution scrolls through available modes reported by
+Hyprland. All other fields accept direct text input and reject values that
+aren't valid (a non-numeric scale, a transform outside 0–3) instead of silently
+discarding them.
 
 ## CLI
 
